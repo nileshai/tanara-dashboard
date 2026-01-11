@@ -570,7 +570,7 @@ with st.sidebar:
     page = st.radio(
         "📍 Navigation",
         ["🏠 Overview", "📦 Orders Analysis", "🛍️ Product Insights", 
-         "👥 Customer Analytics", "📊 Inventory Management"],
+         "👥 Customer Analytics", "📊 Inventory Management", "💰 Price & Buyer Behavior"],
         index=0
     )
     
@@ -1749,6 +1749,529 @@ elif page == "📊 Inventory Management":
                 ).values
                 
                 st.dataframe(cat_stock, use_container_width=True, hide_index=True)
+
+# ===== PAGE: PRICE & BUYER BEHAVIOR =====
+elif page == "💰 Price & Buyer Behavior":
+    st.markdown("# 💰 Price & Buyer Behavior Analysis")
+    st.markdown("*Understand your customers' purchasing patterns to optimize pricing and marketing*")
+    
+    if orders_df.empty or products_df.empty:
+        st.warning("Insufficient data for analysis. Need both orders and products data.")
+    else:
+        # Extract item-level data from orders for detailed price analysis
+        item_level_data = []
+        for _, order in orders_df.iterrows():
+            for item_name in order["item_names_list"]:
+                # Try to find the product in products_df to get price info
+                matching_product = products_df[products_df["name"] == item_name]
+                if not matching_product.empty:
+                    prod = matching_product.iloc[0]
+                    item_level_data.append({
+                        "product_name": item_name,
+                        "category": prod["category"],
+                        "price": prod["discounted_price"],
+                        "original_price": prod["price"],
+                        "discount_percent": prod["discount_percent"],
+                        "order_date": order["date"],
+                        "day_of_week": order["day_of_week"],
+                        "hour": order["hour"],
+                        "payment_status": order["payment_status"],
+                        "buyer_email": order["buyer_email"]
+                    })
+        
+        items_df = pd.DataFrame(item_level_data)
+        
+        # Key Metrics
+        col1, col2, col3, col4, col5 = st.columns(5)
+        
+        avg_item_price = items_df["price"].mean() if not items_df.empty else 0
+        median_price = items_df["price"].median() if not items_df.empty else 0
+        mode_price_range = ""
+        if not items_df.empty:
+            price_bins = pd.cut(items_df["price"], bins=[0, 150, 200, 250, 300, 500, 1000])
+            mode_price_range = price_bins.mode().iloc[0] if not price_bins.mode().empty else "N/A"
+        
+        with col1:
+            st.metric("💰 Avg Item Price", f"₹{avg_item_price:.0f}")
+        with col2:
+            st.metric("📊 Median Price", f"₹{median_price:.0f}")
+        with col3:
+            st.metric("🎯 Sweet Spot Range", str(mode_price_range))
+        with col4:
+            avg_discount = items_df["discount_percent"].mean() if not items_df.empty else 0
+            st.metric("🏷️ Avg Discount", f"{avg_discount:.0f}%")
+        with col5:
+            unique_buyers = orders_df["buyer_email"].nunique()
+            st.metric("👥 Unique Buyers", unique_buyers)
+        
+        st.markdown("---")
+        
+        tabs = st.tabs(["💵 Price Sweet Spot", "📊 Price Distribution", "🛒 Buyer Patterns", "📈 Marketing Insights"])
+        
+        with tabs[0]:
+            st.markdown("### 🎯 Optimal Price Points")
+            st.markdown("*Discover which price ranges drive the most sales*")
+            
+            col1, col2 = st.columns(2)
+            
+            with col1:
+                st.markdown("#### Price Range Performance")
+                
+                if not items_df.empty:
+                    # Create price bins
+                    items_df["price_range"] = pd.cut(
+                        items_df["price"], 
+                        bins=[0, 150, 175, 200, 225, 250, 300, 500, 1000],
+                        labels=["Under ₹150", "₹150-175", "₹175-200", "₹200-225", 
+                               "₹225-250", "₹250-300", "₹300-500", "₹500+"]
+                    )
+                    
+                    price_range_sales = items_df["price_range"].value_counts().sort_index()
+                    
+                    fig = px.bar(
+                        x=price_range_sales.index.astype(str),
+                        y=price_range_sales.values,
+                        color=price_range_sales.values,
+                        color_continuous_scale=["#1E293B", "#0EA5E9", "#14B8A6"],
+                        labels={"x": "Price Range", "y": "Units Sold"}
+                    )
+                    fig.update_layout(
+                        plot_bgcolor="rgba(0,0,0,0)",
+                        paper_bgcolor="rgba(0,0,0,0)",
+                        font_color="#F1F5F9",
+                        showlegend=False,
+                        coloraxis_showscale=False,
+                        xaxis_title="Price Range",
+                        yaxis_title="Units Sold"
+                    )
+                    st.plotly_chart(fig, use_container_width=True)
+                    
+                    # Best performing price range
+                    best_range = price_range_sales.idxmax()
+                    best_count = price_range_sales.max()
+                    st.success(f"🏆 **Best Selling Price Range:** {best_range} with {best_count} units sold")
+            
+            with col2:
+                st.markdown("#### Revenue by Price Range")
+                
+                if not items_df.empty:
+                    revenue_by_range = items_df.groupby("price_range")["price"].sum()
+                    
+                    fig = px.pie(
+                        values=revenue_by_range.values,
+                        names=revenue_by_range.index.astype(str),
+                        color_discrete_sequence=["#0EA5E9", "#14B8A6", "#8B5CF6", "#F59E0B", 
+                                                "#22C55E", "#EC4899", "#6366F1", "#EF4444"]
+                    )
+                    fig.update_layout(
+                        plot_bgcolor="rgba(0,0,0,0)",
+                        paper_bgcolor="rgba(0,0,0,0)",
+                        font_color="#F1F5F9"
+                    )
+                    st.plotly_chart(fig, use_container_width=True)
+            
+            st.markdown("---")
+            
+            # Category-wise optimal pricing
+            st.markdown("#### 💎 Optimal Price by Category")
+            
+            if not items_df.empty:
+                cat_price_analysis = items_df.groupby("category").agg({
+                    "price": ["mean", "median", "min", "max", "count"]
+                }).round(0)
+                cat_price_analysis.columns = ["Avg Price", "Median Price", "Min Price", "Max Price", "Units Sold"]
+                cat_price_analysis = cat_price_analysis.reset_index()
+                
+                st.dataframe(
+                    cat_price_analysis,
+                    use_container_width=True,
+                    hide_index=True,
+                    column_config={
+                        "category": "Category",
+                        "Avg Price": st.column_config.NumberColumn("Avg Price", format="₹%.0f"),
+                        "Median Price": st.column_config.NumberColumn("Sweet Spot", format="₹%.0f"),
+                        "Min Price": st.column_config.NumberColumn("Min", format="₹%.0f"),
+                        "Max Price": st.column_config.NumberColumn("Max", format="₹%.0f"),
+                        "Units Sold": st.column_config.NumberColumn("Units Sold", format="%d")
+                    }
+                )
+                
+                # Insight cards
+                col1, col2 = st.columns(2)
+                with col1:
+                    st.markdown("""
+                    <div class="insight-card">
+                        <strong>💡 Pricing Insight:</strong><br>
+                        The median price (Sweet Spot) represents where 50% of your sales occur. 
+                        Products priced around this point have the highest conversion rates.
+                    </div>
+                    """, unsafe_allow_html=True)
+                with col2:
+                    highest_selling_cat = cat_price_analysis.loc[cat_price_analysis["Units Sold"].idxmax()]
+                    st.markdown(f"""
+                    <div class="insight-card">
+                        <strong>🏆 Top Category:</strong><br>
+                        <strong>{highest_selling_cat['category']}</strong> sells best at 
+                        <span style="color: #14B8A6;">₹{highest_selling_cat['Median Price']:.0f}</span> median price
+                    </div>
+                    """, unsafe_allow_html=True)
+        
+        with tabs[1]:
+            st.markdown("### 📊 Price Distribution Analysis")
+            
+            col1, col2 = st.columns(2)
+            
+            with col1:
+                st.markdown("#### Product Price Histogram")
+                if not items_df.empty:
+                    fig = px.histogram(
+                        items_df, x="price", nbins=25,
+                        color_discrete_sequence=["#0EA5E9"],
+                        marginal="box"
+                    )
+                    fig.update_layout(
+                        plot_bgcolor="rgba(0,0,0,0)",
+                        paper_bgcolor="rgba(0,0,0,0)",
+                        font_color="#F1F5F9",
+                        xaxis_title="Price (₹)",
+                        yaxis_title="Frequency"
+                    )
+                    st.plotly_chart(fig, use_container_width=True)
+            
+            with col2:
+                st.markdown("#### Price vs Category")
+                if not items_df.empty:
+                    fig = px.box(
+                        items_df, x="category", y="price",
+                        color="category",
+                        color_discrete_sequence=["#0EA5E9", "#14B8A6", "#8B5CF6", "#F59E0B", "#22C55E"]
+                    )
+                    fig.update_layout(
+                        plot_bgcolor="rgba(0,0,0,0)",
+                        paper_bgcolor="rgba(0,0,0,0)",
+                        font_color="#F1F5F9",
+                        showlegend=False,
+                        xaxis_title="Category",
+                        yaxis_title="Price (₹)"
+                    )
+                    st.plotly_chart(fig, use_container_width=True)
+            
+            st.markdown("---")
+            
+            # Discount effectiveness
+            st.markdown("#### 🏷️ Discount Effectiveness Analysis")
+            
+            col1, col2 = st.columns(2)
+            
+            with col1:
+                st.markdown("##### Sales by Discount Level")
+                if not items_df.empty:
+                    items_df["discount_range"] = pd.cut(
+                        items_df["discount_percent"],
+                        bins=[0, 50, 60, 70, 80, 100],
+                        labels=["0-50%", "50-60%", "60-70%", "70-80%", "80%+"]
+                    )
+                    
+                    discount_sales = items_df["discount_range"].value_counts().sort_index()
+                    
+                    fig = px.bar(
+                        x=discount_sales.index.astype(str),
+                        y=discount_sales.values,
+                        color=discount_sales.values,
+                        color_continuous_scale=["#1E293B", "#14B8A6", "#22C55E"]
+                    )
+                    fig.update_layout(
+                        plot_bgcolor="rgba(0,0,0,0)",
+                        paper_bgcolor="rgba(0,0,0,0)",
+                        font_color="#F1F5F9",
+                        showlegend=False,
+                        coloraxis_showscale=False,
+                        xaxis_title="Discount Range",
+                        yaxis_title="Units Sold"
+                    )
+                    st.plotly_chart(fig, use_container_width=True)
+            
+            with col2:
+                st.markdown("##### Discount Impact on Sales")
+                if not items_df.empty:
+                    # Scatter plot of discount vs sales count
+                    discount_impact = items_df.groupby("discount_percent").size().reset_index(name="count")
+                    
+                    fig = px.scatter(
+                        discount_impact, x="discount_percent", y="count",
+                        size="count", color="count",
+                        color_continuous_scale=["#1E293B", "#0EA5E9", "#14B8A6"]
+                    )
+                    fig.update_layout(
+                        plot_bgcolor="rgba(0,0,0,0)",
+                        paper_bgcolor="rgba(0,0,0,0)",
+                        font_color="#F1F5F9",
+                        coloraxis_showscale=False,
+                        xaxis_title="Discount %",
+                        yaxis_title="Units Sold"
+                    )
+                    st.plotly_chart(fig, use_container_width=True)
+                    
+                    # Best discount
+                    best_discount = discount_impact.loc[discount_impact["count"].idxmax(), "discount_percent"]
+                    st.info(f"📊 **Most Effective Discount:** {best_discount:.0f}% generates the most sales")
+        
+        with tabs[2]:
+            st.markdown("### 🛒 Buyer Behavior Patterns")
+            
+            col1, col2 = st.columns(2)
+            
+            with col1:
+                st.markdown("#### 📅 When Do People Buy?")
+                
+                # Day of week analysis
+                if not items_df.empty and items_df["day_of_week"].notna().any():
+                    dow_order = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+                    dow_sales = items_df["day_of_week"].value_counts().reindex(dow_order).fillna(0)
+                    
+                    fig = px.bar(
+                        x=dow_sales.index,
+                        y=dow_sales.values,
+                        color=dow_sales.values,
+                        color_continuous_scale=["#1E293B", "#0EA5E9", "#14B8A6"]
+                    )
+                    fig.update_layout(
+                        plot_bgcolor="rgba(0,0,0,0)",
+                        paper_bgcolor="rgba(0,0,0,0)",
+                        font_color="#F1F5F9",
+                        showlegend=False,
+                        coloraxis_showscale=False,
+                        xaxis_title="Day of Week",
+                        yaxis_title="Items Sold"
+                    )
+                    st.plotly_chart(fig, use_container_width=True)
+                    
+                    best_day = dow_sales.idxmax()
+                    st.success(f"🎯 **Best Day for Sales:** {best_day}")
+            
+            with col2:
+                st.markdown("#### ⏰ Peak Shopping Hours")
+                
+                if not items_df.empty:
+                    hour_sales = items_df["hour"].value_counts().sort_index()
+                    
+                    fig = px.area(
+                        x=hour_sales.index,
+                        y=hour_sales.values,
+                        color_discrete_sequence=["#0EA5E9"]
+                    )
+                    fig.update_layout(
+                        plot_bgcolor="rgba(0,0,0,0)",
+                        paper_bgcolor="rgba(0,0,0,0)",
+                        font_color="#F1F5F9",
+                        xaxis_title="Hour of Day (24h)",
+                        yaxis_title="Items Sold"
+                    )
+                    st.plotly_chart(fig, use_container_width=True)
+                    
+                    if len(hour_sales) > 0:
+                        peak_hour = hour_sales.idxmax()
+                        st.success(f"🎯 **Peak Hour:** {peak_hour}:00 - {peak_hour+1}:00")
+            
+            st.markdown("---")
+            
+            # Customer segments
+            st.markdown("#### 👥 Customer Segments by Spending")
+            
+            if not orders_df.empty:
+                customer_spending = orders_df.groupby("buyer_email").agg({
+                    "total": "sum",
+                    "order_number": "count",
+                    "items_count": "sum"
+                }).reset_index()
+                customer_spending.columns = ["Email", "Total Spent", "Orders", "Items"]
+                customer_spending["Avg Order Value"] = customer_spending["Total Spent"] / customer_spending["Orders"]
+                
+                # Segment customers
+                def segment_customer(row):
+                    if row["Total Spent"] >= 2000:
+                        return "💎 VIP (₹2000+)"
+                    elif row["Total Spent"] >= 1000:
+                        return "🥇 High Value (₹1000-2000)"
+                    elif row["Total Spent"] >= 500:
+                        return "🥈 Medium Value (₹500-1000)"
+                    else:
+                        return "🥉 Low Value (<₹500)"
+                
+                customer_spending["Segment"] = customer_spending.apply(segment_customer, axis=1)
+                
+                col1, col2 = st.columns(2)
+                
+                with col1:
+                    segment_counts = customer_spending["Segment"].value_counts()
+                    fig = px.pie(
+                        values=segment_counts.values,
+                        names=segment_counts.index,
+                        color_discrete_sequence=["#8B5CF6", "#0EA5E9", "#14B8A6", "#F59E0B"]
+                    )
+                    fig.update_layout(
+                        plot_bgcolor="rgba(0,0,0,0)",
+                        paper_bgcolor="rgba(0,0,0,0)",
+                        font_color="#F1F5F9"
+                    )
+                    st.plotly_chart(fig, use_container_width=True)
+                
+                with col2:
+                    st.markdown("##### Segment Statistics")
+                    segment_stats = customer_spending.groupby("Segment").agg({
+                        "Email": "count",
+                        "Total Spent": "sum",
+                        "Avg Order Value": "mean"
+                    }).round(0)
+                    segment_stats.columns = ["Customers", "Revenue", "Avg Order"]
+                    st.dataframe(
+                        segment_stats,
+                        use_container_width=True,
+                        column_config={
+                            "Revenue": st.column_config.NumberColumn(format="₹%.0f"),
+                            "Avg Order": st.column_config.NumberColumn(format="₹%.0f")
+                        }
+                    )
+            
+            st.markdown("---")
+            
+            # Repeat purchase analysis
+            st.markdown("#### 🔄 Repeat Purchase Analysis")
+            
+            if not orders_df.empty:
+                repeat_buyers = customer_spending[customer_spending["Orders"] > 1]
+                one_time_buyers = customer_spending[customer_spending["Orders"] == 1]
+                
+                col1, col2, col3 = st.columns(3)
+                
+                with col1:
+                    st.metric("🔁 Repeat Buyers", len(repeat_buyers))
+                with col2:
+                    st.metric("1️⃣ One-Time Buyers", len(one_time_buyers))
+                with col3:
+                    repeat_rate = len(repeat_buyers) / len(customer_spending) * 100 if len(customer_spending) > 0 else 0
+                    st.metric("📈 Repeat Rate", f"{repeat_rate:.1f}%")
+                
+                if len(repeat_buyers) > 0:
+                    avg_repeat_value = repeat_buyers["Total Spent"].mean()
+                    avg_onetime_value = one_time_buyers["Total Spent"].mean() if len(one_time_buyers) > 0 else 0
+                    
+                    st.markdown(f"""
+                    <div class="insight-card">
+                        <strong>💡 Repeat Buyer Insight:</strong><br>
+                        Repeat buyers spend <strong style="color: #14B8A6;">₹{avg_repeat_value:.0f}</strong> on average, 
+                        compared to ₹{avg_onetime_value:.0f} for one-time buyers 
+                        (<strong style="color: #22C55E;">{(avg_repeat_value/avg_onetime_value - 1)*100:.0f}% more</strong>)
+                    </div>
+                    """, unsafe_allow_html=True)
+        
+        with tabs[3]:
+            st.markdown("### 📈 Marketing Insights & Recommendations")
+            
+            col1, col2 = st.columns(2)
+            
+            with col1:
+                st.markdown("#### 🎯 Pricing Recommendations")
+                
+                if not items_df.empty:
+                    # Find optimal price for each category
+                    for category in items_df["category"].unique():
+                        cat_items = items_df[items_df["category"] == category]
+                        median_price = cat_items["price"].median()
+                        sales_count = len(cat_items)
+                        
+                        st.markdown(f"""
+                        <div class="insight-card">
+                            <strong>{category}</strong><br>
+                            Sweet Spot: <span style="color: #14B8A6; font-size: 1.2em;">₹{median_price:.0f}</span><br>
+                            <small style="color: #888;">{sales_count} units sold at this range</small>
+                        </div>
+                        """, unsafe_allow_html=True)
+            
+            with col2:
+                st.markdown("#### 📢 Marketing Recommendations")
+                
+                # Generate insights
+                insights = []
+                
+                if not items_df.empty:
+                    # Best day insight
+                    if items_df["day_of_week"].notna().any():
+                        dow_sales = items_df["day_of_week"].value_counts()
+                        best_day = dow_sales.idxmax()
+                        insights.append(f"📅 Run promotions on **{best_day}** - your highest sales day")
+                    
+                    # Price insight
+                    median_price = items_df["price"].median()
+                    insights.append(f"💰 Focus inventory on **₹{median_price-50:.0f} - ₹{median_price+50:.0f}** range - highest demand")
+                    
+                    # Discount insight
+                    avg_discount = items_df["discount_percent"].mean()
+                    insights.append(f"🏷️ Maintain **{avg_discount:.0f}%** discount - current sweet spot for conversions")
+                    
+                    # Category insight
+                    top_cat = items_df["category"].value_counts().idxmax()
+                    insights.append(f"📦 Expand **{top_cat}** collection - top performing category")
+                    
+                    # Repeat buyer insight
+                    if not orders_df.empty:
+                        customer_spending = orders_df.groupby("buyer_email")["order_number"].count()
+                        repeat_rate = (customer_spending > 1).sum() / len(customer_spending) * 100
+                        if repeat_rate < 20:
+                            insights.append("🔄 Launch loyalty program to increase repeat purchases")
+                        else:
+                            insights.append(f"🔄 Great repeat rate ({repeat_rate:.0f}%)! Reward loyal customers")
+                
+                for insight in insights:
+                    st.markdown(f"""
+                    <div style="background: rgba(14, 165, 233, 0.1); border-left: 3px solid #0EA5E9; 
+                                padding: 12px 16px; margin: 8px 0; border-radius: 0 8px 8px 0;">
+                        {insight}
+                    </div>
+                    """, unsafe_allow_html=True)
+            
+            st.markdown("---")
+            
+            # Action items summary
+            st.markdown("#### ✅ Action Items for Growth")
+            
+            col1, col2, col3 = st.columns(3)
+            
+            with col1:
+                st.markdown("""
+                <div class="reorder-card">
+                    <h4 style="color: #0EA5E9; margin-top: 0;">📣 Advertising</h4>
+                    <ul style="color: #E2E8F0;">
+                        <li>Target ads during peak hours</li>
+                        <li>Promote best-selling categories</li>
+                        <li>Highlight popular price points</li>
+                    </ul>
+                </div>
+                """, unsafe_allow_html=True)
+            
+            with col2:
+                st.markdown("""
+                <div class="reorder-card">
+                    <h4 style="color: #14B8A6; margin-top: 0;">💰 Pricing Strategy</h4>
+                    <ul style="color: #E2E8F0;">
+                        <li>Price new products at sweet spot</li>
+                        <li>Bundle slow movers with bestsellers</li>
+                        <li>Test price elasticity on low-performers</li>
+                    </ul>
+                </div>
+                """, unsafe_allow_html=True)
+            
+            with col3:
+                st.markdown("""
+                <div class="reorder-card">
+                    <h4 style="color: #8B5CF6; margin-top: 0;">👥 Customer Retention</h4>
+                    <ul style="color: #E2E8F0;">
+                        <li>Email VIP customers first</li>
+                        <li>Offer loyalty discounts</li>
+                        <li>Win-back one-time buyers</li>
+                    </ul>
+                </div>
+                """, unsafe_allow_html=True)
 
 # ===== FOOTER =====
 st.markdown("---")
